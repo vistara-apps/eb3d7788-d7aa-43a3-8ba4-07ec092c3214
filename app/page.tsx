@@ -2,26 +2,45 @@
 
 import { useState, useEffect } from 'react';
 import { useMiniKit } from '@coinbase/onchainkit/minikit';
-import { Video, AlertTriangle, Share2, BookOpen, Shield, Phone } from 'lucide-react';
+import { Video, AlertTriangle, Share2, BookOpen, Shield, Phone, Settings } from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
+import toast, { Toaster } from 'react-hot-toast';
 import { Header } from '@/components/Header';
 import { ActionBtn } from '@/components/ActionBtn';
 import { StateGuideCard } from '@/components/StateGuideCard';
 import { AlertModal } from '@/components/AlertModal';
 import { ShareOptions } from '@/components/ShareOptions';
 import { RightsScriptCard } from '@/components/RightsScriptCard';
+import { RecordingInterface } from '@/components/RecordingInterface';
+import { ContactManager } from '@/components/ContactManager';
 import { GENERAL_RIGHTS, EMERGENCY_SCRIPTS } from '@/lib/constants';
 import { StateSpecificRights, AlertContact, Script } from '@/lib/types';
 import { detectUserState, vibrate } from '@/lib/utils';
+import { useAppStore } from '@/lib/store';
+import { fadeInUp, staggerChildren } from '@/lib/cn';
 
 export default function HomePage() {
   const { setFrameReady } = useMiniKit();
-  const [language, setLanguage] = useState<'en' | 'es'>('en');
-  const [currentState, setCurrentState] = useState('California');
-  const [showAlertModal, setShowAlertModal] = useState(false);
+  const {
+    language,
+    currentState,
+    isRecording,
+    activeTab,
+    showAlertModal,
+    showShareOptions,
+    alertContacts,
+    setLanguage,
+    setCurrentState,
+    setActiveTab,
+    setShowAlertModal,
+    setShowShareOptions,
+    user,
+    setUser
+  } = useAppStore();
+  
   const [alertVariant, setAlertVariant] = useState<'confirm' | 'sending'>('confirm');
-  const [showShareOptions, setShowShareOptions] = useState(false);
-  const [isRecording, setIsRecording] = useState(false);
-  const [activeTab, setActiveTab] = useState<'rights' | 'scripts' | 'record'>('rights');
+  const [stateRights, setStateRights] = useState<StateSpecificRights | null>(null);
+  const [loading, setLoading] = useState(true);
 
   // Mock data - in real app, this would come from API/database
   const mockContacts: AlertContact[] = [
@@ -71,8 +90,61 @@ export default function HomePage() {
 
   useEffect(() => {
     setFrameReady();
-    setCurrentState(detectUserState());
+    initializeApp();
   }, [setFrameReady]);
+
+  const initializeApp = async () => {
+    try {
+      // Initialize user if not exists
+      if (!user) {
+        const mockUser = {
+          userId: 'demo-user-' + Date.now(),
+          preferredLanguage: language,
+          currentState: detectUserState(),
+          alertContacts: [],
+          notificationSettings: {
+            alertsEnabled: true,
+            legalUpdatesEnabled: true,
+            recordingReminders: false
+          }
+        };
+        setUser(mockUser);
+        setCurrentState(mockUser.currentState);
+      }
+
+      // Fetch state-specific rights
+      await fetchStateRights(currentState, language);
+      
+      setLoading(false);
+    } catch (error) {
+      console.error('Failed to initialize app:', error);
+      toast.error('Failed to load app data');
+      setLoading(false);
+    }
+  };
+
+  const fetchStateRights = async (state: string, lang: 'en' | 'es') => {
+    try {
+      const response = await fetch(`/api/states?state=${encodeURIComponent(state)}&language=${lang}`);
+      if (response.ok) {
+        const data = await response.json();
+        setStateRights(data);
+      } else {
+        // Use fallback data if API fails
+        setStateRights(mockStateData);
+      }
+    } catch (error) {
+      console.error('Failed to fetch state rights:', error);
+      setStateRights(mockStateData);
+    }
+  };
+
+  // Refetch rights when language or state changes
+  useEffect(() => {
+    if (!loading) {
+      fetchStateRights(currentState, language);
+    }
+  }, [currentState, language, loading]);
 
   const handleRecord = () => {
     if (!isRecording) {
@@ -93,16 +165,79 @@ export default function HomePage() {
     setShowAlertModal(true);
   };
 
-  const handleConfirmAlert = () => {
+  const handleConfirmAlert = async () => {
+    if (!user || alertContacts.length === 0) {
+      toast.error(language === 'en' ? 'No emergency contacts found' : 'No se encontraron contactos de emergencia');
+      return;
+    }
+
     setAlertVariant('sending');
     vibrate([200, 100, 200]);
     
-    // Simulate sending alert
-    setTimeout(() => {
+    try {
+      // Get current location
+      const location = await getCurrentLocation();
+      
+      const response = await fetch('/api/alerts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          userId: user.userId,
+          location: {
+            state: currentState,
+            coordinates: location
+          },
+          message: language === 'en' 
+            ? 'Emergency situation - immediate assistance may be needed'
+            : 'Situación de emergencia - puede necesitar asistencia inmediata',
+          contactIds: alertContacts.map(c => c.id)
+        })
+      });
+
+      const result = await response.json();
+      
+      if (response.ok) {
+        toast.success(
+          language === 'en' 
+            ? `Alert sent to ${result.alertsSent} contact(s)`
+            : `Alerta enviada a ${result.alertsSent} contacto(s)`
+        );
+      } else {
+        throw new Error(result.error || 'Failed to send alert');
+      }
+    } catch (error) {
+      console.error('Failed to send alert:', error);
+      toast.error(
+        language === 'en' 
+          ? 'Failed to send alert'
+          : 'Error al enviar alerta'
+      );
+    } finally {
       setShowAlertModal(false);
       setAlertVariant('confirm');
-      // Show success notification
-    }, 2000);
+    }
+  };
+
+  const getCurrentLocation = (): Promise<{ lat: number; lng: number } | null> => {
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) {
+        resolve(null);
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          resolve({
+            lat: position.coords.latitude,
+            lng: position.coords.longitude
+          });
+        },
+        () => resolve(null),
+        { timeout: 5000 }
+      );
+    });
   };
 
   const handleShare = () => {
@@ -148,20 +283,63 @@ export default function HomePage() {
 
   const t = texts[language];
 
+  if (loading) {
+    return (
+      <div className="min-h-screen relative overflow-hidden flex items-center justify-center">
+        <div className="floating-orb w-64 h-64 top-10 -right-32" />
+        <div className="floating-orb w-48 h-48 top-1/2 -left-24" />
+        <div className="floating-orb w-32 h-32 bottom-20 right-20" />
+        
+        <motion.div 
+          className="text-center"
+          initial={{ opacity: 0, scale: 0.9 }}
+          animate={{ opacity: 1, scale: 1 }}
+        >
+          <motion.div
+            className="w-16 h-16 border-4 border-white/20 border-t-white rounded-full mx-auto mb-4"
+            animate={{ rotate: 360 }}
+            transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
+          />
+          <p className="text-white/80">
+            {language === 'en' ? 'Loading your rights...' : 'Cargando tus derechos...'}
+          </p>
+        </motion.div>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen relative overflow-hidden">
-      {/* Floating background orbs */}
-      <div className="floating-orb w-64 h-64 top-10 -right-32" />
-      <div className="floating-orb w-48 h-48 top-1/2 -left-24" />
-      <div className="floating-orb w-32 h-32 bottom-20 right-20" />
+    <>
+      <Toaster 
+        position="top-center"
+        toastOptions={{
+          style: {
+            background: 'rgba(0, 0, 0, 0.8)',
+            color: 'white',
+            border: '1px solid rgba(255, 255, 255, 0.2)',
+            borderRadius: '12px',
+          },
+        }}
+      />
+      
+      <div className="min-h-screen relative overflow-hidden">
+        {/* Floating background orbs */}
+        <div className="floating-orb w-64 h-64 top-10 -right-32" />
+        <div className="floating-orb w-48 h-48 top-1/2 -left-24" />
+        <div className="floating-orb w-32 h-32 bottom-20 right-20" />
 
-      <div className="relative z-10 max-w-md mx-auto">
-        <Header 
-          currentLanguage={language}
-          onLanguageChange={setLanguage}
-        />
+        <motion.div 
+          className="relative z-10 max-w-md mx-auto"
+          initial="initial"
+          animate="animate"
+          variants={staggerChildren}
+        >
+          <Header 
+            currentLanguage={language}
+            onLanguageChange={setLanguage}
+          />
 
-        <main className="px-6 pb-6 space-y-6">
+          <main className="px-6 pb-6 space-y-6">
           {/* Hero Section */}
           <div className="text-center space-y-4">
             <h2 className="text-3xl font-bold text-white">
@@ -190,90 +368,117 @@ export default function HomePage() {
           </div>
 
           {/* Content based on active tab */}
-          {activeTab === 'rights' && (
-            <div className="space-y-4">
-              <StateGuideCard 
-                stateData={mockStateData}
-                language={language}
-              />
-              
-              <div className="glass-card p-4 space-y-3">
-                <div className="flex items-center gap-3">
-                  <Shield className="w-5 h-5 text-blue-300" />
-                  <h3 className="font-semibold text-white">
-                    {language === 'en' ? 'Your Basic Rights' : 'Tus Derechos Básicos'}
-                  </h3>
-                </div>
-                <ul className="space-y-2">
-                  {GENERAL_RIGHTS[language].map((right, index) => (
-                    <li key={index} className="text-sm text-white/80 flex items-start gap-2">
-                      <span className="w-1.5 h-1.5 bg-blue-400 rounded-full mt-2 flex-shrink-0" />
-                      {right}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          )}
+          <AnimatePresence mode="wait">
+            {activeTab === 'rights' && (
+              <motion.div 
+                key="rights"
+                className="space-y-4"
+                {...fadeInUp}
+              >
+                {stateRights && (
+                  <StateGuideCard 
+                    stateData={stateRights}
+                    language={language}
+                  />
+                )}
+                
+                <motion.div 
+                  className="glass-card p-4 space-y-3"
+                  {...fadeInUp}
+                >
+                  <div className="flex items-center gap-3">
+                    <Shield className="w-5 h-5 text-blue-300" />
+                    <h3 className="font-semibold text-white">
+                      {language === 'en' ? 'Your Basic Rights' : 'Tus Derechos Básicos'}
+                    </h3>
+                  </div>
+                  <ul className="space-y-2">
+                    {GENERAL_RIGHTS[language].map((right, index) => (
+                      <motion.li 
+                        key={index} 
+                        className="text-sm text-white/80 flex items-start gap-2"
+                        initial={{ opacity: 0, x: -20 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: index * 0.1 }}
+                      >
+                        <span className="w-1.5 h-1.5 bg-blue-400 rounded-full mt-2 flex-shrink-0" />
+                        {right}
+                      </motion.li>
+                    ))}
+                  </ul>
+                </motion.div>
+              </motion.div>
+            )}
 
-          {activeTab === 'scripts' && (
-            <div className="space-y-4">
-              {mockStateData.scripts.map((script, index) => (
-                <RightsScriptCard 
-                  key={index}
-                  script={script}
+            {activeTab === 'scripts' && (
+              <motion.div 
+                key="scripts"
+                className="space-y-4"
+                {...fadeInUp}
+              >
+                {stateRights?.scripts.map((script, index) => (
+                  <motion.div
+                    key={index}
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: index * 0.1 }}
+                  >
+                    <RightsScriptCard 
+                      script={script}
+                      language={language}
+                    />
+                  </motion.div>
+                ))}
+              </motion.div>
+            )}
+
+            {activeTab === 'record' && (
+              <motion.div 
+                key="record"
+                className="space-y-4"
+                {...fadeInUp}
+              >
+                {/* Recording Interface */}
+                <RecordingInterface 
                   language={language}
+                  onRecordingComplete={(url) => {
+                    toast.success(
+                      language === 'en' 
+                        ? 'Recording saved successfully'
+                        : 'Grabación guardada exitosamente'
+                    );
+                  }}
                 />
-              ))}
-            </div>
-          )}
 
-          {activeTab === 'record' && (
-            <div className="space-y-4">
-              {/* Quick Action Buttons */}
-              <div className="grid grid-cols-1 gap-4">
-                <ActionBtn
-                  variant="record"
-                  icon={Video}
-                  label={isRecording ? t.stopRecord : t.record}
-                  description={isRecording ? t.recording : undefined}
-                  onClick={handleRecord}
-                />
-                
-                <ActionBtn
-                  variant="alert"
-                  icon={AlertTriangle}
-                  label={t.alert}
-                  onClick={handleAlert}
-                />
-                
-                <ActionBtn
-                  variant="share"
-                  icon={Share2}
-                  label={t.share}
-                  onClick={handleShare}
-                />
-              </div>
+                {/* Quick Action Buttons */}
+                <motion.div 
+                  className="grid grid-cols-1 gap-4"
+                  variants={staggerChildren}
+                >
+                  <motion.div {...fadeInUp}>
+                    <ActionBtn
+                      variant="alert"
+                      icon={AlertTriangle}
+                      label={t.alert}
+                      onClick={handleAlert}
+                    />
+                  </motion.div>
+                  
+                  <motion.div {...fadeInUp}>
+                    <ActionBtn
+                      variant="share"
+                      icon={Share2}
+                      label={t.share}
+                      onClick={handleShare}
+                    />
+                  </motion.div>
+                </motion.div>
 
-              {/* Emergency Contacts */}
-              <div className="glass-card p-4 space-y-3">
-                <div className="flex items-center gap-3">
-                  <Phone className="w-5 h-5 text-green-300" />
-                  <h3 className="font-semibold text-white">
-                    {language === 'en' ? 'Emergency Contacts' : 'Contactos de Emergencia'}
-                  </h3>
-                </div>
-                <div className="space-y-2">
-                  {mockContacts.map((contact) => (
-                    <div key={contact.id} className="flex items-center justify-between">
-                      <span className="text-sm text-white/80">{contact.name}</span>
-                      <span className="text-sm text-white/60">{contact.phone}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
+                {/* Contact Manager */}
+                <ContactManager language={language} />
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Share Options */}
           {showShareOptions && (
@@ -288,18 +493,19 @@ export default function HomePage() {
               </div>
             </div>
           )}
-        </main>
-      </div>
+          </main>
+        </motion.div>
 
-      {/* Alert Modal */}
-      <AlertModal
-        variant={alertVariant}
-        isOpen={showAlertModal}
-        onClose={() => setShowAlertModal(false)}
-        onConfirm={handleConfirmAlert}
-        contacts={mockContacts}
-        language={language}
-      />
-    </div>
+        {/* Alert Modal */}
+        <AlertModal
+          variant={alertVariant}
+          isOpen={showAlertModal}
+          onClose={() => setShowAlertModal(false)}
+          onConfirm={handleConfirmAlert}
+          contacts={alertContacts}
+          language={language}
+        />
+      </div>
+    </>
   );
 }
