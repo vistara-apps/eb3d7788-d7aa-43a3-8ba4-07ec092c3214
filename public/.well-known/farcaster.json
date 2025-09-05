@@ -1,0 +1,30 @@
+{
+  "accountAssociation": {
+    "header": "",
+    "payload": "",
+    "signature": ""
+  },
+  "frame": {
+    "version": "1",
+    "name": "KnowYourRights Card",
+    "subtitle": "Built with Zara",
+    "description": "KnowYourRights Card is a Base Mini App built with Zara.",
+    "iconUrl": "https://0co.to/images/zara-2.png",
+    "homeUrl": "https://eb3d7788d7aa43a38ba407ec092c3214-333y.vercel.app",
+    "splashImageUrl": "https://eb3d7788d7aa43a38ba407ec092c3214-333y.vercel.app/splash.png",
+    "splashBackgroundColor": "#000000",
+    "heroImageUrl": "https://eb3d7788d7aa43a38ba407ec092c3214-333y.vercel.app/image.png",
+    "tagline": "KnowYourRights Card",
+    "screenshotUrls": [
+      "https://eb3d7788d7aa43a38ba407ec092c3214-333y.vercel.app/screenshot.png",
+      "https://eb3d7788d7aa43a38ba407ec092c3214-333y.vercel.app/screenshot.png"
+    ],
+    "primaryCategory": "social",
+    "tags": [
+      "base",
+      "miniapp",
+      "onchainkit"
+    ],
+    "webhookUrl": "https://eb3d7788d7aa43a38ba407ec092c3214-333y.vercel.app/api/webhook"
+  }
+}
