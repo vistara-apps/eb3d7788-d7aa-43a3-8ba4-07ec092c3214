@@ -7,7 +7,7 @@ export function cn(...inputs: ClassValue[]) {
 
 export function getCurrentLocation(): Promise<GeolocationPosition> {
   return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
+    if (typeof window === 'undefined' || !navigator.geolocation) {
       reject(new Error('Geolocation is not supported'));
       return;
     }
@@ -43,17 +43,25 @@ export async function shareContent(content: {
   text: string;
   url?: string;
 }): Promise<void> {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  
   if (navigator.share) {
     try {
       await navigator.share(content);
     } catch (error) {
       console.error('Error sharing:', error);
       // Fallback to clipboard
-      await navigator.clipboard.writeText(`${content.title}\n\n${content.text}\n\n${content.url || ''}`);
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(`${content.title}\n\n${content.text}\n\n${content.url || ''}`);
+      }
     }
   } else {
     // Fallback to clipboard
-    await navigator.clipboard.writeText(`${content.title}\n\n${content.text}\n\n${content.url || ''}`);
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(`${content.title}\n\n${content.text}\n\n${content.url || ''}`);
+    }
   }
 }
 
@@ -64,7 +72,7 @@ export function detectUserState(): string {
 }
 
 export function vibrate(pattern: number | number[] = 200): void {
-  if ('vibrate' in navigator) {
+  if (typeof window !== 'undefined' && 'vibrate' in navigator) {
     navigator.vibrate(pattern);
   }
 }

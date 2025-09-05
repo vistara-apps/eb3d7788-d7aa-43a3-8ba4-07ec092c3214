@@ -112,7 +112,7 @@ export default function HomePage() {
   const shareContent = {
     title: 'KnowYourRights Card',
     text: `Your rights during police interactions:\n\n${GENERAL_RIGHTS[language].join('\n')}`,
-    url: window.location.href
+    url: typeof window !== 'undefined' ? window.location.href : ''
   };
 
   const texts = {
